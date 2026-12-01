@@ -183,6 +183,8 @@
     seg = null; render();
     msg('載入中⋯');
     const known = savedSegment(key);
+    // 跳到正片開頭前先藏起影片：不然載入時會露出第 0 秒的片頭 Logo（AT 上課不能出現品牌）
+    v.style.visibility = 'hidden';
     v.src = src;
     try {
       await new Promise((res, rej) => {
@@ -204,6 +206,15 @@
       $('pNote').textContent = '正在找片頭片尾的精確位置，先用預設範圍播放⋯';
     }
     v.currentTime = seg.start;
+    await new Promise(res => {
+      const t = setTimeout(res, 4000);
+      v.addEventListener('seeked', () => { clearTimeout(t); res(); }, { once: true });
+    });
+    if (url !== src) return;
+    if (v.currentTime >= seg.start - 0.3) v.style.visibility = '';
+    else v.addEventListener('timeupdate', function show() {
+      if (v.currentTime >= seg.start - 0.3) { v.style.visibility = ''; v.removeEventListener('timeupdate', show); }
+    });
     msg('');
     placeMask();
     window.__seg = seg;   // 測試用
