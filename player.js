@@ -183,7 +183,7 @@
     seg = null; render();
     msg('載入中⋯');
     const known = savedSegment(key);
-    // 跳到正片開頭前先藏起影片：不然載入時會露出第 0 秒的片頭 Logo（AT 上課不能出現品牌）
+    // 跳到正片開頭前先藏起影片：不然載入時會露出第 0 秒的片頭 Logo（上課畫面不放片頭）
     v.style.visibility = 'hidden';
     v.src = src;
     try {
