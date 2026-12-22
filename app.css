@@ -70,3 +70,4 @@ main{flex:1;overflow:auto;padding:24px;-webkit-overflow-scrolling:touch}
 .vpct{font-size:14px;min-width:44px;color:#ddd}
 .btn.save.unsave{background:#fbeaea;color:var(--bad)}
 .card.v:has(.btn.save){padding-bottom:64px}
+.stale{display:flex;align-items:center;gap:16px;margin-bottom:16px;padding:12px 16px;border-radius:12px;background:var(--warn2);color:var(--warn);font-size:17px}.stale span{flex:1}

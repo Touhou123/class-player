@@ -83,7 +83,12 @@
   // ---------- Drive ----------
   async function gapi(url, params) {
     const tk = token(); if (!tk) throw new Error('NEED_LOGIN');
-    const r = await fetch(url + (params ? '?' + new URLSearchParams(params) : ''), { headers: { Authorization: 'Bearer ' + tk } });
+    let r;
+    for (let i = 0; ; i++) {   // 一次讀幾十個資料夾，偶爾一個被 Google 擋一下就等等再試，不要整份清單作廢
+      try { r = await fetch(url + (params ? '?' + new URLSearchParams(params) : ''), { headers: { Authorization: 'Bearer ' + tk } }); } catch (e) { if (i >= 2) throw e; }
+      if (r && (i >= 2 || !(r.status === 403 || r.status === 429 || r.status >= 500))) break;
+      r = null; await new Promise(ok => setTimeout(ok, 600 * (i + 1)));
+    }
     if (r.status === 401) { localStorage.removeItem(LS.token); throw new Error('NEED_LOGIN'); }
     if (!r.ok) throw new Error('Drive 回應 ' + r.status);
     return r.json();
@@ -100,7 +105,34 @@
     return out;
   }
   const FOLDER = 'application/vnd.google-apps.folder';
-  async function scanDrive() {
+  // 清單夠不夠新：目錄換過版還沒重讀、或太久沒讀，都算舊。舊清單對不到的片不能說「雲端找不到」
+  const mapStale = () => !MAP || MAP.cat !== CAT.built || Date.now() - MAP.at > (CFG.MAP_MAX_AGE_HOURS || 12) * 3600e3;
+  let scanning = null, scanErr = '';
+  function scanDrive() {
+    if (scanning) return scanning;
+    scanErr = '';
+    scanning = readDrive().catch(e => { scanErr = e.message; throw e; }).finally(() => { scanning = null; render(); });
+    render();
+    return scanning;
+  }
+  function updateList() { if (scanning) return; if (token()) scanDrive().catch(onErr); else login(); }
+  // 目錄上有、手上清單沒有的支數
+  function missing() {
+    const s = new Set();
+    walkLeaves(CAT.tree, (subj, name) => { if (!fileOf(subj, name)) s.add(keyOf(subj, name)); });
+    return s.size;
+  }
+  // 清單舊了、又有片對不到時，每一頁最上面都放一條，按一下就更新
+  function staleBar() {
+    if (!mapStale()) return '';
+    const n = missing(); if (!n) return '';
+    if (scanning) return '<div class="stale" id="staleBar"><span>正在更新影片清單⋯</span></div>';
+    const d = MAP ? new Date(MAP.at) : null;
+    const why = scanErr && !/^(NEED_LOGIN|WRONG_ACCT)/.test(scanErr) ? `剛剛更新沒有成功（${esc(scanErr)}）。` : '';
+    const t = MAP ? `這台 iPad 的影片清單是 ${d.getMonth() + 1} 月 ${d.getDate()} 日讀的，有 ${n} 支還沒對到。` : '這台 iPad 還沒讀過影片清單。';
+    return `<div class="stale" id="staleBar"><span>${why}${t}</span><button class="btn" data-update="1">${token() ? '更新清單' : '登入並更新清單'}</button></div>`;
+  }
+  async function readDrive() {
     flash('正在讀取雲端影片清單⋯');
     const roots = await gapi(API + '/drive/v3/files', {
       q: `name='${CFG.DRIVE_ROOT_NAME.replace(/'/g, "\\'")}' and mimeType='${FOLDER}' and trashed=false`,
@@ -141,6 +173,8 @@
     buildTree();
     const n = Object.keys(MAP.files).length, ne = Object.values(MAP.extra).reduce((a, g) => a + cnt(g), 0);
     flash(`雲端影片清單已更新：${n} 支${ne ? `（其中 ${ne} 支是新上架）` : ''}。`, false, true);
+    const lost = missing();
+    if (lost) flash(`雲端影片清單已更新：${n} 支。目錄上有 ${lost} 支在雲端找不到，卡片上有標。`, true);
   }
 
   // 檔案清單 → 對應表；目錄沒有的片放進該科「新上架」
@@ -202,7 +236,9 @@
     else if (isCached(f)) chip = '<span class="chip dl">✓ 已下載</span><button class="btn save unsave" data-unsave="1">🗑 刪除</button>';
     else if (f) chip = '<span class="chip">☁ 點了直接播</span><button class="btn save" data-save="1">⬇ 存到 iPad</button>';
     else if (!MAP) chip = '<span class="chip no">登入後才能下載</span>';
-    else { chip = '<span class="chip no">雲端找不到這支</span>'; cls += ' off'; }
+    else if (scanning) chip = '<span class="chip new">正在更新清單⋯</span>';
+    else if (mapStale()) chip = `<span class="chip new">${token() ? '點這裡更新清單' : '請登入更新清單'}</span>`;   // 清單舊，還不知道雲端有沒有
+    else { chip = '<span class="chip no">雲端找不到這支</span>'; cls += ' off'; }   // 真的重讀過、雲端沒有
     return `<div class="${cls}" data-play="${esc(name)}" ${f ? `data-fid="${f.id}"` : ''}><b>${esc(label(name))}</b>${chip}${prog}</div>`;
   }
 
@@ -213,7 +249,7 @@
     if (path === 'manage') return renderManage();
     const n = node(), m = $('main');
     if (!path.length) {
-      m.innerHTML = Object.entries(CAT.levels).map(([lv, ss]) => `<div class="lv">${esc(lv)}</div><div class="grid l1">${ss.map(k =>
+      m.innerHTML = staleBar() + Object.entries(CAT.levels).map(([lv, ss]) => `<div class="lv">${esc(lv)}</div><div class="grid l1">${ss.map(k =>
         `<div class="card" data-go='${esc(JSON.stringify([k]))}'><b>${esc(k)}</b><span class="chip">${TREE[k] && cnt(TREE[k]) ? cnt(TREE[k]) + ' 支' : '動畫準備中'}</span></div>`).join('')}</div>`).join('');
     } else if (Array.isArray(n)) {
       const subj = path[0];
@@ -221,10 +257,10 @@
       const files = n.map(x => fileOf(subj, x)).filter(Boolean);
       const left = files.filter(f => !isCached(f));
       const tb = files.length ? `<div class="toolbar"><button class="btn ${many ? 'del' : ''}" id="bChap" ${left.length || many ? '' : 'disabled'}>${many ? '✕ 停止整章下載' : '⬇ 整章下載' + (left.length ? `（${left.length} 支未下載）` : '（都已下載）')}</button><span class="hint">課前先抓好，上課就不用等。</span></div>` : '';
-      m.innerHTML = tb + `<div class="grid">${n.map(x => videoCard(subj, x)).join('')}</div>`;
+      m.innerHTML = staleBar() + tb + `<div class="grid">${n.map(x => videoCard(subj, x)).join('')}</div>`;
       if ($('bChap')) $('bChap').onclick = () => many ? stopMany() : downloadMany(files.filter(f => !isCached(f)));   // 按下當下再算，已存的不重抓
     } else {
-      m.innerHTML = `<div class="grid">${Object.keys(n).map(k =>
+      m.innerHTML = staleBar() + `<div class="grid">${Object.keys(n).map(k =>
         `<div class="card" data-go='${esc(JSON.stringify([...path, k]))}'><b>${esc(k)}</b><span class="chip ${k.startsWith('新上架') ? 'new' : ''}">${cnt(n[k]) ? cnt(n[k]) + ' 支' : '動畫準備中'}</span></div>`).join('')}</div>`;
     }
   }
@@ -392,7 +428,7 @@
       await caches.delete(VCACHE); lsSet(LS.meta, {});
       await loadCachedSet(); renderManage();
     };
-    $('bRescan').onclick = () => token() ? scanDrive().then(renderManage).catch(onErr) : login();
+    $('bRescan').onclick = () => token() ? scanDrive().catch(onErr) : login();
     if ($('bLogout')) $('bLogout').onclick = () => { logout(); renderManage(); };
     if ($('bLogin2')) $('bLogin2').onclick = login;
   }
@@ -429,6 +465,7 @@
     };
     document.body.addEventListener('click', e => {
       const g = e.target.closest('[data-go]'); if (g) return go(JSON.parse(g.dataset.go));
+      if (e.target.closest('[data-update]')) return updateList();
       const cx = e.target.closest('[data-cancel]');
       if (cx) { const f = fileOf(path[0], cx.closest('[data-play]').dataset.play); if (f && ctl[f.id]) ctl[f.id].abort(); return; }
       const us = e.target.closest('[data-unsave]');
@@ -446,7 +483,7 @@
       const c = e.target.closest('[data-play]');
       if (c && !c.classList.contains('off')) {
         const f = fileOf(path[0], c.dataset.play);
-        if (!f) { if (!MAP) { if (confirm('要先登入 Google 才能下載影片。現在登入？')) login(); } return; }
+        if (!f) { if (!MAP) { if (confirm('要先登入 Google 才能下載影片。現在登入？')) login(); } else updateList(); return; }
         playFile(f, c.dataset.play);
       }
     });
@@ -465,7 +502,6 @@
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     if ('serviceWorker' in navigator && QS.get('nosw') !== '1') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-    const stale = !MAP || MAP.cat !== CAT.built || Date.now() - MAP.at > (CFG.MAP_MAX_AGE_HOURS || 12) * 3600e3;
     // 記下登入的帳號（只存在這台 iPad），自動續登入時告訴 Google 是哪個帳號
     if (token() && (fresh || !lsGet(LS.acct, null)))
       fetch(API + '/drive/v3/about?fields=user(emailAddress)', { headers: { Authorization: 'Bearer ' + token() } })
@@ -477,7 +513,7 @@
     if (fresh && pend && Date.now() - pend.at < 180000 && Array.isArray(path)) {
       const f = fileOf(path[0], pend.title); if (f) playFile(f, pend.title);
     }
-    if (token() && (fresh || stale)) scanDrive().then(render).catch(onErr);
+    if (token() && (fresh || mapStale())) scanDrive().catch(onErr);
     else if (!token() && !MAP) flash('第一次使用：按右上「登入 Google」讀取雲端的動畫清單。');
   }
   init().catch(onErr);
