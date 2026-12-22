@@ -24,10 +24,13 @@
                                                                        └ 右上黑框依影片實際顯示區（含 letterbox）疊上
 ```
 
-- **目錄**：`data/catalog.json` 是固定目錄樹（科目→…→章→片名）。登入後 App 讀 Drive「教學動畫備份/」各科資料夾（逐層、略過底線開頭資料夾，例如 `_720p_1114`、`_舊版成片_1114`；檔名結尾 `_old1115` 這類舊版也略過），用「科目＋正規化片名」對到目錄的葉子。
-  - 正規化：去 `.mp4`、去 `YYYYMMDD_高物_` 這類前綴、NFKC、去空白、轉小寫（`app.js` 的 `norm()`，跟 `build_catalog.py` 的 `display_name()` 要一致）。
-  - **Drive 裡有、目錄裡沒有的片 → 自動出現在該科的「新上架」分組**，新動畫不用改程式也看得到。
-  - 對應結果存在 localStorage（`drivemap`），沒網路也能顯示目錄；超過 12 小時且登入還有效時，開 App 自動重掃（`config.js` 可改）。管理頁有「重新讀取雲端清單」。
+- **目錄**：`data/catalog.json` 是固定目錄樹（科目→…→章→片名）。登入後 App 讀 Drive「教學動畫備份/」各科資料夾，另外讀 `config.js` 的 `EXTRA_ROOTS`（「教學動畫備份_rclone (1)/」裡的「高中物理分科」「高中化學分科」兩個資料夾，分科的片只備份在那裡）。逐層往下、略過底線開頭的資料夾（例如 `_720p_1114`、`_舊版成片_1114`），再用「資料夾＋正規化片名」對到目錄的葉子。
+  - **舊版不收**（`app.js` 的 `isOld()`）：檔名以底線開頭，或含 `_old`、`.old`、`修前`、`修正前`、`字幕前`、`_舊`。備份舊版時檔名要帶其中一種，否則會跟現役版混在一起。
+  - **葉子的寫法**：一般片寫片名；數學寫含代號的檔名（`高數甲-25-1-1_…`）；放在別的資料夾的片寫「資料夾/片名」（`高中物理分科/…`）。畫面上只顯示片名。
+  - 正規化：去 `.mp4`、去 `YYYYMMDD_高物_` 這類前綴、NFKC、去空白、轉小寫（`app.js` 的 `norm()`，跟 `build_catalog.py` 的 `display_name()` 要一致）。**數學片只用代號對**（`國數-1-1-1`、`高數學測-…`、`高數B-…`、`高數甲-…`），片名改過也對得到，同名的不同支也分得開。
+  - **Drive 裡有、目錄裡沒有的片 → 自動出現在該科的「新上架」分組**（分科資料夾的進「新上架（分科）」），新動畫不用改程式也看得到。例外是 `config.js` 的 `HIDE_UNLISTED`：檔名這樣開頭、還沒排進目錄的片不顯示，目前是 `高數乙-`（整本還沒上架）。
+  - 科目、冊、章上的支數是**不重複支數**：同一支片排在好幾章只算一支。
+  - 對應結果存在 localStorage（`drivemap`），沒網路也能顯示目錄；超過 12 小時、或目錄換過版（`catalog.json` 的 `built` 變了），而且登入還有效時，開 App 自動重掃（`config.js` 可改）；沒登入時先用手上的舊清單對新目錄。管理頁有「重新讀取雲端清單」。
 - **登入**：Google OAuth 2.0 implicit redirect flow（`response_type=token`，scope `drive.readonly`），整頁導去 Google 再導回 App，從網址 `#access_token` 取 token 存 localStorage（含到期時間，約 1 小時）。**不用彈窗**：iPad「加入主畫面」的獨立視窗裡彈窗常拿不回結果。token 過期時已下載的影片照樣能播，只有下載新片才要求重新登入。
 - **串流（2026-11-19 加）**：`<video>` 自己帶不了 Authorization header、Drive 也不收網址帶 token，所以由 service worker 當代理：
   - 播放沒存過的片時，`app.js` 先用 `postMessage`（MessageChannel 等回覆，2 秒逾時）把 token、到期時間、API 位址交給 SW；SW 存記憶體＋IndexedDB（`sw-auth`），被系統關掉重啟後從 IndexedDB 取回。SW 只接受 `https://www.googleapis.com`（測試模式另允許 127.0.0.1／localhost）。
@@ -53,12 +56,16 @@
 | `app.css` | 版面（間距 8 的倍數、圓角 8、字級最小 14、標題字重 800、一律淺色底） |
 | `app.js` | 目錄導覽、登入、Drive 對應、下載快取、整章下載、管理頁 |
 | `player.js` | 播放器、片頭片尾偵測、黑框 |
-| `config.js` | **CLIENT_ID（部署前要換）**、Drive 資料夾名稱、清單自動重掃間隔 |
+| `config.js` | **CLIENT_ID（部署前要換）**、Drive 資料夾名稱、另外要讀的資料夾、先不顯示的片、清單自動重掃間隔 |
 | `sw.js` | Service worker：App 外殼離線快取＋`/stream/` 串流代理；部署新版時改 `VERSION` |
 | `manifest.webmanifest` | 名稱「課堂動畫」、standalone、淺色 theme、圖示 |
 | `icons/icon-180/192/512.png` | 通用播放圖示，`make_icons.py` 產生 |
 | `data/catalog.json` | 目錄樹，`build_catalog.py` 產生（App 讀這份） |
-| `data/catalog_sample.json` 等四份 json | 目錄來源（國中自然片單、高中章對照、國中自然章名、數學架構） |
+| `data/catalog_sample.json` | 目錄來源：國中自然每章有哪些片 |
+| `data/jr_sci_chapters.json` | 目錄來源：國中自然章名與生物／理化／地科分組 |
+| `data/hs_map.json` | 目錄來源：高中物理、高中化學（學測、分科）每章有哪些片 |
+| `data/math_chapters.json` | 目錄來源：數學各冊章名 |
+| `data/math_films.json` | 目錄來源：國中數學、高中數學每章有哪些片 |
 | `build_catalog.py` | 產生 `data/catalog.json` |
 | `make_icons.py` | 產生圖示 |
 | `_shots/` | 本機自驗截圖（不必部署） |
@@ -83,12 +90,22 @@ cd <這個資料夾> && python3 -m http.server 8765 --bind 127.0.0.1
 
 平常新增動畫**不必動 App**：備份到 Drive「教學動畫備份/<科目>/…」後，App 重新讀清單時會放進該科「新上架」。
 
-要把新片排進正確的冊／章：
+### 新片怎麼排進章節
 
-1. 更新 `data/` 裡的來源 json（國中自然改 `catalog_sample.json` 與 `jr_sci_chapters.json`；高中改 `hs_map.json`；數學改 `math_chapters.json`）。
-2. `python3 build_catalog.py`（印出各科支數，確認數字合理）。
-3. 把 `sw.js` 的 `VERSION` 改一個新字串（iPad 才會換新外殼與目錄）。
-4. 重新部署（見下）。
+1. **先確認片子已在 Drive**，而且放在 App 會讀的資料夾（各科資料夾，或兩個分科資料夾）。資料夾名不能以底線開頭；檔名去掉日期前綴後就是片名，國中自然的檔名要是中文片名。
+2. **改 `data/` 的來源檔**，把片加進它那一章的清單：
+
+   | 科目 | 改哪個檔 | 寫什麼 |
+   |---|---|---|
+   | 國中自然 | `catalog_sample.json`（新的章先在 `jr_sci_chapters.json` 加章名） | 片名 |
+   | 高中物理、高中化學 | `hs_map.json` | 學測資料夾的片寫片名；分科資料夾的片寫 `高中物理分科/片名`、`高中化學分科/片名` |
+   | 國中數學、高中數學 | `math_films.json`（新的章先在 `math_chapters.json` 加章名） | Drive 檔名去掉 `.mp4`，代號要留著 |
+
+3. `python3 build_catalog.py`：印出各科支數，跟網站已上架的支數比對。數學章號對不到章名時會直接停下來報錯。
+4. `sw.js` 的 `VERSION` 改一個新字串（iPad 才會換新外殼與目錄）。
+5. 推上 main 就會部署（見下），再打開線上的 `data/catalog.json` 看 `built` 是不是剛剛的時間。
+
+高中數乙整本上架時：在 `math_films.json` 的「高中數學」加 `"分科/數乙"`，照數甲的寫法列出各章的片；排進目錄就會顯示，`HIDE_UNLISTED` 可以留著擋還沒上架的。
 
 ## 部署（預定 GitHub Pages）
 
@@ -112,7 +129,7 @@ cd <這個資料夾> && python3 -m http.server 8765 --bind 127.0.0.1
 
 ## 已知限制與待驗證
 
-- 只在 Mac 的 Chrome（headless）實測過；**iPad Safari 還沒實機測**。最需要在 iPad 上確認的三件事：
+- 2026-12-22 的全科目錄只在 Mac 的 Chrome（headless）用假 Drive 測過；iPad 沒有實機測這一版。最需要在 iPad 上確認的三件事：
   1. 加入主畫面後，登入導去 Google 再導回來，token 有沒有留在 App 裡（iOS 的主畫面 App 與 Safari 的 localStorage 是分開的，要在主畫面 App 裡登入）。
   2. 隱藏 video 的 canvas 取像在 iPad 上有沒有取到畫面（程式已先 play/pause 一次；若偵測失敗，畫面會小字註明並整支播）。
   3. 大檔（80 MB 上下）從 Cache 讀成 blob 播放的順暢度。

@@ -15,14 +15,20 @@
   // ---------- 片名正規化（Drive 檔名 ↔ 目錄片名） ----------
   // displayName 要跟 build_catalog.py 的 display_name() 一致
   const displayName = n => n.replace(/\.mp4$/i, '').replace(/^\d{8}_[^_]+_/, '').trim();
-  const norm = n => displayName(n).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
-  const isOld = n => /_old\d*$/i.test(n.replace(/\.mp4$/i, ''));
+  // 數學檔名開頭有代號（國數-1-1-1_、高數甲-19-2-2_…）：用代號對應，片名改寫過也對得到，同名不同支也不會撞
+  const CODE = /^((?:國數|高數學測|高數B|高數甲|高數乙)-[\d-]+b?)_/;
+  const norm = n => { const d = displayName(n), m = CODE.exec(d); return (m ? m[1] : d).normalize('NFKC').replace(/\s+/g, '').toLowerCase(); };
+  // 目錄葉子可寫「資料夾/片名」（片放在科目資料夾以外的地方，例如 高中物理分科/…）；沒寫就是該科資料夾
+  const keyOf = (subj, name) => { const i = name.indexOf('/'); return i > 0 ? name.slice(0, i) + '|' + norm(name.slice(i + 1)) : subj + '|' + norm(name); };
+  const label = name => name.slice(name.indexOf('/') + 1).replace(CODE, '');   // 畫面上顯示的片名
+  // 換版時留在雲端的舊檔：_old…、.old_…、…修前、…修正前、…字幕前、_舊…、_舊版…，不列出來
+  const isOld = n => /^_|[_.]old|修前|修正前|字幕前|_舊/i.test(n);
 
   // ---------- 狀態 ----------
   let CAT = null;            // data/catalog.json
   let TREE = null;           // 目錄樹（含動態加上的「新上架」）
   let path = [];             // 目前位置
-  let MAP = lsGet(LS.map, null);   // {at, files:{'科目|片名': {id,name,size,modifiedTime,md5Checksum}}, extra:{科目:[片名]}}
+  let MAP = lsGet(LS.map, null);   // {at, files:{'科目|片名': {id,name,size,modifiedTime,md5Checksum}}, extra:{科目:{新上架分組:[片名]}}, cat:對應時的目錄版本}
   let cached = new Set();    // 已快取的 'id|md5'
   const busy = {};           // 下載中：fileId -> 0~1
 
@@ -107,15 +113,10 @@
       localStorage.removeItem(LS.token); localStorage.removeItem(LS.acct);
       throw new Error('WRONG_ACCT:' + who);
     }
-    const files = {};
-    const add = (subj, f) => {
-      if (isOld(f.name)) return;
-      const k = subj + '|' + norm(f.name);
-      const o = files[k];
-      if (!o || (f.modifiedTime || '') > (o.modifiedTime || '')) files[k] = { id: f.id, name: f.name, size: +f.size || 0, modifiedTime: f.modifiedTime, md5Checksum: f.md5Checksum || '' };
-    };
-    for (const root of roots.files) {
-      const subjects = (await listChildren(root.id)).filter(f => f.mimeType === FOLDER && !f.name.startsWith('_'));
+    const found = [];   // [資料夾名, 檔案]
+    // only 有給就只讀那幾個資料夾；沒給就讀全部（底線開頭的略過）
+    const scanRoot = async (root, only) => {
+      const subjects = (await listChildren(root.id)).filter(f => f.mimeType === FOLDER && !f.name.startsWith('_') && (!only || only.includes(f.name)));
       // 各科往下逐層找 mp4，略過底線開頭的資料夾（舊版、720p 等）
       await Promise.all(subjects.map(async s => {
         const queue = [s.id];
@@ -124,25 +125,45 @@
           const lists = await Promise.all(batch.map(listChildren));
           for (const l of lists) for (const f of l) {
             if (f.mimeType === FOLDER) { if (!f.name.startsWith('_')) queue.push(f.id); }
-            else if (/\.mp4$/i.test(f.name) || (f.mimeType || '').startsWith('video/')) add(s.name, f);
+            else if (/\.mp4$/i.test(f.name) || (f.mimeType || '').startsWith('video/')) found.push([s.name, f]);
           }
         }
       }));
+    };
+    for (const root of roots.files) await scanRoot(root);
+    for (const x of CFG.EXTRA_ROOTS || []) {
+      const rs = await gapi(API + '/drive/v3/files', {
+        q: `name='${x.name.replace(/'/g, "\\'")}' and mimeType='${FOLDER}' and trashed=false`, fields: 'files(id,name)', pageSize: 10
+      });
+      for (const root of rs.files || []) await scanRoot(root, x.only);
     }
-    // catalog 沒有的片 → 該科「新上架」
+    indexFiles(found, Date.now());
+    buildTree();
+    const n = Object.keys(MAP.files).length, ne = Object.values(MAP.extra).reduce((a, g) => a + cnt(g), 0);
+    flash(`雲端影片清單已更新：${n} 支${ne ? `（其中 ${ne} 支是新上架）` : ''}。`, false, true);
+  }
+
+  // 檔案清單 → 對應表；目錄沒有的片放進該科「新上架」
+  function indexFiles(list, at) {
+    const files = {};
+    for (const [folder, f] of list) {
+      if (isOld(f.name)) continue;
+      const k = folder + '|' + norm(f.name), o = files[k];
+      if (!o || (f.modifiedTime || '') > (o.modifiedTime || '')) files[k] = { id: f.id, name: f.name, size: +f.size || 0, modifiedTime: f.modifiedTime, md5Checksum: f.md5Checksum || '' };
+    }
     const known = new Set();
-    walkLeaves(CAT.tree, (subj, name) => known.add(subj + '|' + norm(name)));
+    walkLeaves(CAT.tree, (subj, name) => known.add(keyOf(subj, name)));
     const extra = {};
     for (const [k, f] of Object.entries(files)) if (!known.has(k)) {
-      const subj = k.split('|')[0];
-      (extra[subj] = extra[subj] || []).push(displayName(f.name));
+      if ((CFG.HIDE_UNLISTED || []).some(p => f.name.startsWith(p))) { delete files[k]; continue; }   // 還沒上架的書：排進目錄才顯示
+      const folder = k.split('|')[0], to = (CAT.folders || {})[folder];
+      const subj = to ? to[0] : folder, grp = to ? `新上架（${to[1]}）` : '新上架';
+      const g = extra[subj] = extra[subj] || {};
+      (g[grp] = g[grp] || []).push((to ? folder + '/' : '') + displayName(f.name));
     }
-    for (const s in extra) extra[s].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-    MAP = { at: Date.now(), files, extra };
+    for (const g of Object.values(extra)) for (const l of Object.values(g)) l.sort((a, b) => label(a).localeCompare(label(b), 'zh-Hant'));
+    MAP = { at, files, extra, cat: CAT.built };
     lsSet(LS.map, MAP);
-    buildTree();
-    const n = Object.keys(files).length, ne = Object.values(extra).reduce((a, b) => a + b.length, 0);
-    flash(`雲端影片清單已更新：${n} 支${ne ? `（其中 ${ne} 支是新上架）` : ''}。`, false, true);
   }
 
   // ---------- 目錄 ----------
@@ -152,14 +173,12 @@
   }
   function buildTree() {
     TREE = JSON.parse(JSON.stringify(CAT.tree));
-    if (MAP && MAP.extra) for (const [s, names] of Object.entries(MAP.extra)) {
-      if (!TREE[s]) TREE[s] = {};
-      TREE[s]['新上架'] = names;
-    }
+    if (MAP && MAP.extra) for (const [s, groups] of Object.entries(MAP.extra)) TREE[s] = Object.assign(TREE[s] || {}, groups);
   }
-  const fileOf = (subj, name) => MAP && MAP.files ? MAP.files[subj + '|' + norm(name)] : null;
+  const fileOf = (subj, name) => MAP && MAP.files ? MAP.files[keyOf(subj, name)] : null;
   const isCached = f => f && cached.has(f.id + '|' + f.md5Checksum);
-  const cnt = n => Array.isArray(n) ? n.length : Object.values(n).reduce((a, b) => a + cnt(b), 0);
+  const leaves = (n, set = new Set()) => { if (Array.isArray(n)) n.forEach(x => set.add(x)); else Object.values(n).forEach(v => leaves(v, set)); return set; };
+  const cnt = n => leaves(n).size;   // 不重複支數：同一支片排在好幾章也只算一支
   function node(p = path) { let n = TREE; for (const k of p) { if (!n || !(k in n)) return null; n = n[k]; } return n; }
 
   function go(p) {
@@ -184,7 +203,7 @@
     else if (f) chip = '<span class="chip">☁ 點了直接播</span><button class="btn save" data-save="1">⬇ 存到 iPad</button>';
     else if (!MAP) chip = '<span class="chip no">登入後才能下載</span>';
     else { chip = '<span class="chip no">雲端找不到這支</span>'; cls += ' off'; }
-    return `<div class="${cls}" data-play="${esc(name)}" ${f ? `data-fid="${f.id}"` : ''}><b>${esc(name)}</b>${chip}${prog}</div>`;
+    return `<div class="${cls}" data-play="${esc(name)}" ${f ? `data-fid="${f.id}"` : ''}><b>${esc(label(name))}</b>${chip}${prog}</div>`;
   }
 
   function render() {
@@ -206,7 +225,7 @@
       if ($('bChap')) $('bChap').onclick = () => many ? stopMany() : downloadMany(files.filter(f => !isCached(f)));   // 按下當下再算，已存的不重抓
     } else {
       m.innerHTML = `<div class="grid">${Object.keys(n).map(k =>
-        `<div class="card" data-go='${esc(JSON.stringify([...path, k]))}'><b>${esc(k)}</b><span class="chip ${k === '新上架' ? 'new' : ''}">${cnt(n[k]) ? cnt(n[k]) + ' 支' : '動畫準備中'}</span></div>`).join('')}</div>`;
+        `<div class="card" data-go='${esc(JSON.stringify([...path, k]))}'><b>${esc(k)}</b><span class="chip ${k.startsWith('新上架') ? 'new' : ''}">${cnt(n[k]) ? cnt(n[k]) + ' 支' : '動畫準備中'}</span></div>`).join('')}</div>`;
     }
   }
 
@@ -239,7 +258,7 @@
     const meta = lsGet(LS.meta, {}); delete meta[f.id]; lsSet(LS.meta, meta);
     cached.clear(); await loadCachedSet();
   }
-  async function download(f, label) {
+  async function download(f, title) {
     if (busy[f.id] !== undefined) return false;
     if (!token()) { if (confirm('登入已過期，要下載新影片需要重新登入 Google。現在登入？')) login(); return false; }
     busy[f.id] = 0; const ac = ctl[f.id] = new AbortController(); refreshCard(f.id);
@@ -258,12 +277,12 @@
       const c = await caches.open(VCACHE);
       for (const k of await c.keys()) if (new URL(k.url).pathname.endsWith('/' + f.id)) await c.delete(k);   // 舊版（md5 不同）
       await c.put(vkey(f), new Response(blob, { headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(blob.size) } }));
-      const meta = lsGet(LS.meta, {}); meta[f.id] = { name: displayName(f.name), size: blob.size, md5: f.md5Checksum, at: Date.now() }; lsSet(LS.meta, meta);
+      const meta = lsGet(LS.meta, {}); meta[f.id] = { name: label(displayName(f.name)), size: blob.size, md5: f.md5Checksum, at: Date.now() }; lsSet(LS.meta, meta);
       cached.add(f.id + '|' + f.md5Checksum);
       return true;
     } catch (e) {
-      if (ac.signal.aborted) flash(`已取消下載「${label || displayName(f.name)}」，沒有存進 iPad。`);
-      else flash(`「${label || displayName(f.name)}」下載失敗：${e.message}`, true);
+      if (ac.signal.aborted) flash(`已取消下載「${title || label(displayName(f.name))}」，沒有存進 iPad。`);
+      else flash(`「${title || label(displayName(f.name))}」下載失敗：${e.message}`, true);
       return false;
     } finally { delete busy[f.id]; delete ctl[f.id]; refreshCard(f.id); }
   }
@@ -293,17 +312,18 @@
     });
   }
 
-  async function playFile(f, title) {
+  async function playFile(f, name) {
+    const title = label(name);
     const opts = { title, key: f.id + ':' + f.md5Checksum, onClose: () => render(), onHome: () => go([]) };
     if (!isCached(f)) {
       // 剩不到 10 分鐘就先自動換新（影片最長幾分鐘，避免播到一半斷掉），換完回來自動接著開這支
-      if ((!token() || minsLeft() < 10) && canSilent()) { lsSet(LS.pend, { title, at: Date.now() }); silentLogin(); return; }
+      if ((!token() || minsLeft() < 10) && canSilent()) { lsSet(LS.pend, { title: name, at: Date.now() }); silentLogin(); return; }
       if (!token()) { if (confirm('登入已過期，要播放還沒存到 iPad 的影片需要重新登入 Google。現在登入？')) login(); return; }
       // 沒存過的片：經 service worker 串流，點了馬上播，不先下載
       // 先確認 Google 還認這個登入（token 可能提早失效，App 只看到期時間會誤判）
       try {
         const chk = await fetch(API + '/drive/v3/about?fields=kind', { headers: { Authorization: 'Bearer ' + token() } });
-        if (chk.status === 401 && canSilent()) { localStorage.removeItem(LS.token); lsSet(LS.pend, { title, at: Date.now() }); silentLogin(); return; }
+        if (chk.status === 401 && canSilent()) { localStorage.removeItem(LS.token); lsSet(LS.pend, { title: name, at: Date.now() }); silentLogin(); return; }
         if (chk.status === 401) { localStorage.removeItem(LS.token); updateHeader(); if (confirm('登入已失效，要播放還沒存到 iPad 的影片需要重新登入 Google。現在登入？')) login(); return; }
       } catch (e) { /* 沒網路就交給下面的流程顯示錯誤 */ }
       if (await streamReady()) {
@@ -414,7 +434,7 @@
       const us = e.target.closest('[data-unsave]');
       if (us) {
         const name = us.closest('[data-play]').dataset.play, f = fileOf(path[0], name);
-        if (f && confirm(`把「${name}」從 iPad 刪掉？之後有網路照樣可以直接播。`)) removeDownload(f).then(() => { flash(`已從 iPad 刪除「${name}」。`, false, true); render(); });
+        if (f && confirm(`把「${label(name)}」從 iPad 刪掉？之後有網路照樣可以直接播。`)) removeDownload(f).then(() => { flash(`已從 iPad 刪除「${label(name)}」。`, false, true); render(); });
         return;
       }
       const sv = e.target.closest('[data-save]');
@@ -433,6 +453,11 @@
 
     const fresh = takeTokenFromHash();
     CAT = await (await fetch('data/catalog.json')).json();
+    // 目錄換過版：先用手上的舊清單重新對一次（沒網路也看得到新目錄），等一下登入有效時再重讀雲端
+    if (MAP && MAP.files && MAP.cat !== CAT.built) {
+      const cat = MAP.cat; indexFiles(Object.entries(MAP.files).map(([k, f]) => [k.split('|')[0], f]), MAP.at);
+      MAP.cat = cat; lsSet(LS.map, MAP);   // 還沒重讀雲端，保留舊版本記號
+    }
     buildTree();
     await loadCachedSet().catch(() => {});
     go(Array.isArray(path) ? path : []);
@@ -440,7 +465,7 @@
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     if ('serviceWorker' in navigator && QS.get('nosw') !== '1') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-    const stale = !MAP || Date.now() - MAP.at > (CFG.MAP_MAX_AGE_HOURS || 12) * 3600e3;
+    const stale = !MAP || MAP.cat !== CAT.built || Date.now() - MAP.at > (CFG.MAP_MAX_AGE_HOURS || 12) * 3600e3;
     // 記下登入的帳號（只存在這台 iPad），自動續登入時告訴 Google 是哪個帳號
     if (token() && (fresh || !lsGet(LS.acct, null)))
       fetch(API + '/drive/v3/about?fields=user(emailAddress)', { headers: { Authorization: 'Bearer ' + token() } })
