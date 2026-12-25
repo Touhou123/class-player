@@ -17,7 +17,7 @@ header{display:flex;align-items:center;gap:16px;padding:16px 24px;padding-top:ma
 main{flex:1;overflow:auto;padding:24px;-webkit-overflow-scrolling:touch}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
 @media (max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:560px){.grid{grid-template-columns:1fr}}
+@media (max-width:700px){.grid{grid-template-columns:1fr}}
 .card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px;cursor:pointer;display:flex;flex-direction:column;gap:8px;justify-content:center;min-height:136px;box-shadow:0 1px 2px #0000000d;overflow:hidden}
 .card:active{transform:scale(.98)}.card b{font-size:24px;font-weight:800;line-height:1.35}
 .card.v{min-height:112px}.card.v b{font-size:20px;font-weight:700}
@@ -37,39 +37,75 @@ main{flex:1;overflow:auto;padding:24px;-webkit-overflow-scrolling:touch}
 .panel p{margin:8px 0;font-size:16px;color:var(--sub)}
 .row{display:flex;align-items:center;gap:16px;padding:16px 0;border-top:1px solid var(--line)}
 .row:first-of-type{border-top:0}
+summary.row{cursor:pointer;list-style:none;border:0}summary.row::-webkit-details-marker{display:none}
+details+details{border-top:1px solid var(--line)}
+summary.row .nm{padding-left:24px;text-indent:-24px}summary.row .nm::before{content:'▸';display:inline-block;width:24px;text-indent:0;color:var(--sub)}details[open]>summary.row .nm::before{content:'▾'}
+details>div.row{margin-left:24px;border-top:1px solid var(--line)}
+@media(max-width:700px){summary.row{flex-wrap:wrap}summary.row .nm{flex:1 0 100%}summary.row .sz{flex:1;padding-left:24px}}
+.row .sz{white-space:nowrap}
 .row .nm{flex:1;font-size:17px;font-weight:700}.row .sz{color:var(--sub);font-size:15px}
 .btn.del{background:#fbeaea;color:var(--bad);font-size:16px;min-height:48px}
 .meter{height:16px;background:#eef1f5;border-radius:8px;overflow:hidden;margin:8px 0}.meter i{display:block;height:100%;background:var(--acc)}
-/* 播放器 */
-.player{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;z-index:10;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
-.player[hidden]{display:none}
-.ptop{display:flex;gap:16px;align-items:center;padding:16px 24px}
-.ptitle{color:#fff;font-size:20px;font-weight:800;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stage{flex:1;position:relative;min-height:0}
+/* 播放器：影片放滿整個畫面，上下兩條控制列疊在黑邊上；播放中沒動作就收起 */
+.player{position:fixed;inset:0;background:#000;z-index:10;color:#fff}
+.stage{position:absolute;inset:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 .stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 .mask{position:absolute;background:#000;pointer-events:none}
-.pmsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font-size:20px;font-weight:700;background:#000000aa;padding:16px 24px;border-radius:8px;text-align:center}
-.ctrl{display:flex;align-items:center;gap:16px;padding:16px 24px;color:#fff;font-size:16px}
-.btn.pc{background:#ffffff22;color:#fff;font-size:18px;min-height:56px;min-width:72px;justify-content:center}
-.btn.pc.play{font-size:24px;min-width:88px}
-.tm{font-variant-numeric:tabular-nums;min-width:48px;text-align:center;font-size:16px}
-.bar{flex:1;height:56px;position:relative;cursor:pointer;touch-action:none}
+.ink{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ink.on{pointer-events:auto;touch-action:none;cursor:crosshair}
+.ptop,.ctrl{position:absolute;left:0;right:0;display:flex;align-items:center;gap:8px;padding:8px 24px;transition:opacity .2s}
+.ptop{top:env(safe-area-inset-top);gap:16px;background:linear-gradient(#000c,#0000)}
+.ctrl{bottom:env(safe-area-inset-bottom);background:linear-gradient(#0000,#000c);font-size:16px}
+.idle .ptop,.idle .ctrl,.idle .pnote{opacity:0;pointer-events:none}
+.ptitle{flex:1;display:flex;align-items:baseline;gap:16px;overflow:hidden;white-space:nowrap}
+.ptitle b{font-size:20px;font-weight:800;overflow:hidden;text-overflow:ellipsis}
+.ptitle i{font-style:normal;font-size:15px;color:#ffffffb3}
+.pmsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:20px;font-weight:700;background:#000c;padding:16px 24px;border-radius:8px;text-align:center;pointer-events:none}
+.pend{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom) + 80px);transform:translateX(-50%);display:flex;gap:16px;padding:16px;background:#000c;border-radius:8px;max-width:calc(100% - 48px)}
+#eNext{max-width:480px}#eNext span{overflow:hidden;text-overflow:ellipsis}
+.resume{position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 80px);background:#fff;color:var(--acc);box-shadow:0 2px 8px #0006}
+.resume:active{transform:translateX(-50%) scale(.97)}
+.btn.pc{background:#ffffff26;color:#fff;font-size:18px;min-width:64px;padding:8px 12px;justify-content:center}
+.btn.pc.play{min-width:80px}
+.btn.pc.sel{background:#fff;color:#000}
+.btn svg{width:28px;height:28px;fill:currentColor}
+.btn svg.ln{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.btn svg.ln text{fill:currentColor;stroke:none;font:800 8.4px "PingFang TC",sans-serif;text-anchor:middle}
+.btn svg.ln .f{fill:currentColor}
+#cBack svg,#cFwd svg{width:36px;height:36px}
+#cPlay .i-pause,#cPlay.on .i-play,#cSound .x,#cSound.off .on{display:none}
+#cPlay.on .i-pause,#cSound.off .x{display:inline}
+.tm{font-variant-numeric:tabular-nums;min-width:48px;text-align:center}
+.bar{flex:1;min-width:120px;height:56px;position:relative;cursor:pointer;touch-action:none;margin:0 8px}
 .bar::before{content:"";position:absolute;left:0;right:0;top:24px;height:8px;background:#ffffff33;border-radius:8px}
-.fill{position:absolute;left:0;top:24px;height:8px;background:#fff;border-radius:8px;width:0}
+.fill,.buf{position:absolute;left:0;top:24px;height:8px;background:#fff;border-radius:8px;width:0}
+.buf{background:#ffffff40}
 .knob{position:absolute;top:16px;width:24px;height:24px;margin-left:-12px;border-radius:50%;background:#fff;left:0}
-.mtog{color:#fff;font-size:14px;display:flex;gap:8px;align-items:center;white-space:nowrap}
+.pop{position:absolute;right:24px;bottom:calc(env(safe-area-inset-bottom) + 80px);background:#1f242c;border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:16px;box-shadow:0 4px 24px #0008}
+.prow{display:flex;gap:8px;align-items:center}
+.mtog{font-size:16px;display:flex;gap:16px;align-items:center;min-height:40px}
 .mtog input{width:24px;height:24px}
-.pnote{color:#ffffffaa;font-size:14px;padding:0 24px 8px;min-height:24px}
+.pop input[type=range]{width:240px;height:40px;accent-color:#fff}
+.vpct{font-size:16px;min-width:56px;text-align:right}
+.pnote{position:absolute;left:24px;bottom:calc(env(safe-area-inset-bottom) + 72px);font-size:14px;background:#000a;border-radius:8px;padding:4px 8px;pointer-events:none;transition:opacity .2s}
+.dot{width:56px;height:56px;border-radius:8px;border:0;background:#ffffff26;padding:0;cursor:pointer}
+.dot::after{content:"";display:block;width:28px;height:28px;margin:auto;border-radius:50%;background:var(--c)}
+.dot.sel{background:#fff}
+@media (max-width:900px){.ctrl:not(.inkbar){flex-wrap:wrap;justify-content:center}.ctrl .bar{order:-1;flex-basis:calc(100% - 160px)}.ctrl #tNow{order:-2}.ctrl #tAll{order:-1}.btn.pc{min-width:56px}}
 
 [hidden]{display:none!important}
-.btn.save{position:absolute;right:8px;bottom:8px;min-height:48px;font-size:15px;padding:8px 16px;background:var(--acc2);color:var(--acc)}
-.card.v:has(.btn.save){padding-bottom:64px}
-
-/* 音量：iPad 不能直接改 video.volume，走 Web Audio 增益；超過 100% 是放大 */
-.vol{display:flex;align-items:center;gap:8px}
-.btn.vbtn{min-width:56px;font-size:20px}
-.vol input[type=range]{width:136px;height:40px;accent-color:#fff}
-.vpct{font-size:14px;min-width:44px;color:#ddd}
+.btn.save{min-height:48px;font-size:15px;padding:8px 16px;background:var(--acc2);color:var(--acc)}
 .btn.save.unsave{background:#fbeaea;color:var(--bad)}
-.card.v:has(.btn.save){padding-bottom:64px}
+/* 影片卡：片名右邊留給 ☆，最下面一排是狀態、片長、按鈕 */
+.card.v{justify-content:flex-start;padding:16px 16px 8px 24px}
+.card.v b{padding-right:48px}
+.foot{display:flex;align-items:center;gap:8px;margin-top:auto;min-height:56px}.foot .chip{align-self:center;white-space:nowrap}
+.sp{flex:1}
+.du{font-size:15px;color:var(--sub);font-variant-numeric:tabular-nums}
+.where{font-size:14px;color:var(--sub);line-height:1.5}
+.star{position:absolute;right:0;top:0;width:64px;height:64px;border:0;background:none;font-size:28px;line-height:1;color:var(--sub);cursor:pointer}.star.on{color:#d08700}
+.star.up{right:56px;color:var(--acc);font-weight:800}.card.v:has(.up) b{padding-right:104px}
+.find input{width:100%;height:64px;font:inherit;font-size:22px;font-weight:700;padding:0 24px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);-webkit-user-select:text;user-select:text;outline-color:var(--acc);-webkit-appearance:none;margin-bottom:24px}
 .stale{display:flex;align-items:center;gap:16px;margin-bottom:16px;padding:12px 16px;border-radius:12px;background:var(--warn2);color:var(--warn);font-size:17px}.stale span{flex:1}
+/* 分割畫面最窄時，片名優先，「第幾支」收起來 */
+@media (max-width:480px){.ptop #pSub{display:none}.ptop{padding:8px 16px;gap:8px}}

@@ -22,6 +22,8 @@
   <div class="crumb" id="crumb"></div>
   <button class="btn ghost" id="bDev" hidden>🧪 本機影片</button>
   <button class="btn ghost" id="bLogin">登入 Google</button>
+  <button class="btn ghost" id="bFind">🔍 找影片</button>
+  <button class="btn ghost" id="bList">📋 清單<span id="listN"></span></button>
   <button class="btn ghost" id="bManage">⚙ 管理</button>
 </header>
 <div class="status" id="status" hidden></div>
@@ -29,27 +31,55 @@
 <input type="file" id="devFile" accept="video/mp4,video/*" hidden>
 
 <div class="player" id="player" hidden>
-  <div class="ptop">
-    <button class="btn home" id="pHome">🏠 首頁</button>
-    <span class="ptitle" id="pTitle"></span>
-    <button class="btn back" id="pClose">✕ 回章節</button>
-  </div>
   <div class="stage" id="stage">
     <video id="vid" playsinline webkit-playsinline preload="auto"></video>
     <div class="mask" id="mask"></div>
+    <canvas class="ink" id="ink"></canvas>
     <div class="pmsg" id="pMsg" hidden></div>
   </div>
-  <div class="ctrl">
-    <button class="btn pc" id="cBack">⟲ 10 秒</button>
-    <button class="btn pc play" id="cPlay">▶</button>
-    <button class="btn pc" id="cFwd">10 秒 ⟳</button>
-    <span class="tm" id="tNow">0:00</span>
-    <div class="bar" id="bar"><div class="fill" id="barFill"></div><div class="knob" id="barKnob"></div></div>
-    <span class="tm" id="tAll">0:00</span>
-    <div class="vol"><button class="btn pc vbtn" id="cMute" aria-label="靜音">🔊</button><input type="range" id="cVol" min="0" max="150" step="5" value="100" aria-label="音量"><span class="vpct" id="vPct">100%</span></div>
-    <label class="mtog"><input type="checkbox" id="cMask" checked>右上黑框</label>
+  <div class="ptop" id="ptop">
+    <button class="btn home" id="pHome">🏠 首頁</button>
+    <span class="ptitle"><b id="pTitle"></b><i id="pSub"></i></span>
+    <button class="btn back" id="pClose">✕ 關閉</button>
   </div>
-  <div class="pnote" id="pNote"></div>
+  <button class="btn resume" id="pResume" hidden></button>
+  <div class="pend" id="pEnd" hidden>
+    <button class="btn back" id="eAgain">↻ 重播</button>
+    <button class="btn home" id="eNext" hidden>下一支：<span id="eNextT"></span></button>
+    <button class="btn back" id="eClose">✕ 關閉</button>
+  </div>
+  <div class="pnote" id="pNote" hidden></div>
+  <div class="ctrl" id="ctrl">
+    <button class="btn pc" id="cPrev" aria-label="上一支"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.4v14H6zM19 5v14L9.5 12z"/></svg></button>
+    <button class="btn pc" id="cBack" aria-label="倒退 10 秒"><svg viewBox="0 0 24 24" aria-hidden="true" class="ln"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M7 2v4.4h4.4"/><text x="12.2" y="15.4">10</text></svg></button>
+    <button class="btn pc play" id="cPlay" aria-label="播放"><svg viewBox="0 0 24 24" aria-hidden="true" class="i-play"><path d="M7 4.5v15L20 12z"/></svg><svg viewBox="0 0 24 24" aria-hidden="true" class="i-pause"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button>
+    <button class="btn pc" id="cFwd" aria-label="前進 10 秒"><svg viewBox="0 0 24 24" aria-hidden="true" class="ln"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M17 2v4.4h-4.4"/><text x="11.8" y="15.4">10</text></svg></button>
+    <button class="btn pc" id="cNext" aria-label="下一支"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.6 5H18v14h-2.4zM5 5v14l9.5-7z"/></svg></button>
+    <span class="tm" id="tNow">0:00</span>
+    <div class="bar" id="bar"><div class="buf" id="barBuf"></div><div class="fill" id="barFill"></div><div class="knob" id="barKnob"></div></div>
+    <span class="tm" id="tAll">0:00</span>
+    <button class="btn pc" id="cRate" aria-label="播放速度與設定">1×</button>
+    <button class="btn pc" id="cSound" aria-label="音量"><svg viewBox="0 0 24 24" aria-hidden="true" class="ln"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z" class="f"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11" class="on"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5" class="x"/></svg></button>
+    <button class="btn pc" id="cInk"><svg viewBox="0 0 24 24" aria-hidden="true" class="ln"><path d="M4 20l1-4.2L16.2 4.6a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L8.2 19z"/></svg>畫記</button>
+  </div>
+  <div class="pop" id="popRate" hidden>
+    <div class="prow"><button class="btn pc" data-rate="0.75">0.75×</button><button class="btn pc" data-rate="1">1×</button><button class="btn pc" data-rate="1.25">1.25×</button><button class="btn pc" data-rate="1.5">1.5×</button></div>
+    <label class="mtog"><input type="checkbox" id="cMask" checked>遮住右上角</label>
+    <label class="mtog"><input type="checkbox" id="cHide" checked>播放時收起按鈕</label>
+  </div>
+  <div class="pop" id="popVol" hidden>
+    <div class="prow"><button class="btn pc" id="cMute">靜音</button><input type="range" id="cVol" min="0" max="150" step="5" value="100" aria-label="音量"><span class="vpct" id="vPct">100%</span></div>
+  </div>
+  <div class="ctrl inkbar" id="inkbar" hidden>
+    <button class="dot sel" data-ink="#ff3b30" style="--c:#ff3b30" aria-label="紅筆"></button>
+    <button class="dot" data-ink="#ffd60a" style="--c:#ffd60a" aria-label="黃筆"></button>
+    <button class="dot" data-ink="#2f8cff" style="--c:#2f8cff" aria-label="藍筆"></button>
+    <button class="btn pc" id="iUndo">復原</button>
+    <button class="btn pc" id="iClear">全部清掉</button>
+    <span class="sp"></span>
+    <button class="btn pc" id="iDone">收起工具</button>
+    <button class="btn home" id="iPlay">▶ 繼續播</button>
+  </div>
 </div>
 
 <script src="config.js"></script>

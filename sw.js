@@ -1,16 +1,17 @@
-// Service worker 兩件事：
+// Service worker 三件事：
 // 1. App 外殼的離線快取（網路優先，沒網路才用快取）。只處理同源的 App 檔案；googleapis 等外部請求一律放行不攔。
-//    影片快取（class-videos-*）由 app.js 自己管，這裡不碰、清舊版時也不刪。
+//    影片快取（class-videos-*）由 app.js 自己管，這裡只讀、清舊版時也不刪。
 // 2. 影片串流代理：./stream/<fileId>?size=<bytes> → 帶 Authorization 與原本的 Range 轉發到 Drive alt=media，
 //    把 206 原樣傳回。<video> 自己帶不了 Authorization，所以由這裡代理；同源網址也讓 canvas 不會被汙染。
 //    /stream/ 的回應絕對不進外殼快取。
+// 3. 已存影片：./saved/<fileId>?md5= → 從影片快取切出要的那一段。直接用 blob: 網址播，WebKit 跳轉會卡死（實測 41 次失敗 16 次，走這裡沒再發生）。
 // 部署新版時把 VERSION 改掉，iPad 下次開啟會換新外殼。
-const VERSION = 'shell-2026-12-22c';
+const VERSION = 'shell-2026-12-25a';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'player.js', 'config.js',
   'manifest.webmanifest', 'data/catalog.json',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const SCOPE_PATH = new URL('./', self.location).pathname;
-const STREAM_PATH = SCOPE_PATH + 'stream/';
+const STREAM_PATH = SCOPE_PATH + 'stream/', SAVED_PATH = SCOPE_PATH + 'saved/';
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -49,6 +50,7 @@ async function getAuth() {
 }
 self.addEventListener('message', e => {
   const d = e.data || {};
+  if (d.type === 'claim') { e.waitUntil(self.clients.claim().catch(() => {})); return; }
   if (d.type !== 'auth') return;
   const port = e.ports && e.ports[0];
   const done = ok => { try { port && port.postMessage({ ok }); } catch (x) {} };
@@ -70,12 +72,17 @@ async function fileSize(api, id, token) {
   if (!r.ok) return 0;
   return (sizes[id] = +(await r.json()).size || 0);
 }
+// 登入失效時告訴頁面：Safari 的影片拿到 401 不報錯、只會一直緩衝，靠這個才知道要換登入
+async function needLogin() {
+  for (const c of await self.clients.matchAll({ type: 'window' })) c.postMessage({ type: 'need-login' });
+  return new Response('NEED_LOGIN', { status: 401 });
+}
 async function stream(req, url) {
   const id = decodeURIComponent(url.pathname.slice(STREAM_PATH.length)).split('/')[0];
   if (!/^[\w-]+$/.test(id)) return new Response('bad id', { status: 400 });
   if (+url.searchParams.get('size')) sizes[id] = +url.searchParams.get('size');
   const a = await getAuth();
-  if (!a || !a.token || a.exp < Date.now()) return new Response('NEED_LOGIN', { status: 401 });
+  if (!a || !a.token || a.exp < Date.now()) return needLogin();
   const rangeH = req.headers.get('Range');
   let rg = parseRange(rangeH);
   // 結尾形式 bytes=-N（最後 N 位元組）要先知道總長，換成明確的起訖
@@ -89,7 +96,7 @@ async function stream(req, url) {
   try {
     r = await fetch(`${a.api}/drive/v3/files/${id}?alt=media`, { headers: h, cache: 'no-store', signal: req.signal });
   } catch (e) { return new Response('網路錯誤', { status: 504 }); }
-  if (r.status === 401) { AUTH = null; return new Response('NEED_LOGIN', { status: 401 }); }
+  if (r.status === 401) { AUTH = null; return needLogin(); }
   if (!r.ok) return new Response('Drive 回應 ' + r.status, { status: r.status });
 
   const out = new Headers();
@@ -124,24 +131,52 @@ async function stream(req, url) {
   return new Response(r.body, { status: 200, statusText: 'OK', headers: out });
 }
 
+// ---------- 已存影片 ----------
+const VCACHE = 'class-videos-v1';                 // 跟 app.js 同名
+let held = { key: '', blob: null };               // 正在播的那支：一次播放會來要很多段，不必每段都重開檔案
+async function saved(req, url) {
+  const key = new URL(SCOPE_PATH + '__video/' + url.pathname.slice(SAVED_PATH.length) + url.search, url).href;
+  if (held.key !== key) {
+    const r = await (await caches.open(VCACHE)).match(key);
+    if (!r) return new Response('沒有存這支', { status: 404 });
+    held = { key, blob: await r.blob() };
+  }
+  const blob = held.blob, total = blob.size, rg = parseRange(req.headers.get('Range'));
+  const h = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+  if (!rg) return new Response(blob, { headers: Object.assign(h, { 'Content-Length': String(total) }) });
+  const a = rg.a === null ? Math.max(0, total - rg.b) : rg.a, b = rg.a === null || rg.b === null ? total - 1 : Math.min(rg.b, total - 1);
+  if (a > b) return new Response('', { status: 416, headers: { 'Content-Range': 'bytes */' + total } });
+  return new Response(blob.slice(a, b + 1), { status: 206, statusText: 'Partial Content', headers: Object.assign(h, { 'Content-Range': `bytes ${a}-${b}/${total}`, 'Content-Length': String(b - a + 1) }) });
+}
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;          // googleapis 等外部請求不攔
   if (url.pathname.startsWith(STREAM_PATH)) { e.respondWith(stream(req, url)); return; }   // 串流：不進外殼快取
+  if (url.pathname.startsWith(SAVED_PATH)) { e.respondWith(saved(req, url)); return; }
   if (!url.pathname.startsWith(SCOPE_PATH)) return;
-  // 有網路就拿最新版（跳過瀏覽器 HTTP 快取），沒網路才用存起來的外殼
-  e.respondWith((async () => {
-    const cache = await caches.open(VERSION);
-    const key = req.mode === 'navigate' ? 'index.html' : req;
-    try {
-      const r = await fetch(req, { cache: 'no-cache' });
-      if (r.ok && r.type === 'basic') cache.put(key, r.clone());
-      return r;
-    } catch (err) {
-      const hit = await cache.match(key, { ignoreSearch: true });
-      return hit || new Response('離線中，這個檔案還沒存過。', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-    }
-  })());
+  e.respondWith(shell(e, req));
 });
+
+// ---------- App 外殼 ----------
+// 有網路就拿最新版（跳過瀏覽器 HTTP 快取），沒網路用存起來的。Wi-Fi 連著卻不通時 fetch 不報錯、只會一直等（實測 45 秒還是空白），
+// 所以等幾秒沒整個拿到就改用存好的；同一次開啟只要有一個檔這樣，其餘也直接用存好的，不必每個檔再等一次。
+const stale = new Set();                          // 用存好的檔案開的那幾頁（client id）
+async function shell(e, req) {
+  const nav = req.mode === 'navigate', key = nav ? 'index.html' : req, who = nav ? e.resultingClientId : e.clientId;
+  const cache = await caches.open(VERSION), hit = await cache.match(key, { ignoreSearch: true });
+  if (hit && stale.has(who)) return hit;
+  const ac = new AbortController(), to = hit && setTimeout(() => ac.abort(), nav ? 3000 : 5000);
+  try {
+    const r = await fetch(req, { cache: 'no-cache', signal: ac.signal });
+    if (!r.ok || r.type !== 'basic') return hit || r;
+    const body = await r.blob(), res = () => new Response(body, { status: r.status, headers: r.headers });   // 整個拿到才算：表頭回了、內容卡住也一樣會空白
+    cache.put(key, res()).catch(() => {});
+    return res();
+  } catch (err) {
+    if (hit && who) { if (stale.size > 20) stale.clear(); stale.add(who); }
+    return hit || new Response('離線中，這個檔案還沒存過。', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  } finally { clearTimeout(to); }
+}
