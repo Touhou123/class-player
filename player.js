@@ -225,6 +225,7 @@
       if (url !== src) return;
       seg = s; window.__seg = seg;
       $('pNote').textContent = segNote(s);
+      if (want !== null) seekTime(want);            // 跳轉途中換成精確範圍：目標時間也夾進新範圍
       if (v.currentTime > s.end) { v.pause(); v.currentTime = s.end; }
       render();
     }).catch(e => {
@@ -238,7 +239,7 @@
     v.pause(); v.removeAttribute('src'); v.load();
     cancelAnimationFrame(raf);
     if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
-    url = null; seg = null;
+    url = null; seg = null; want = null;
     $('player').hidden = true;
     if (!silent && onCloseCb) onCloseCb();
   }
@@ -276,7 +277,10 @@
     applyVol();
   }
 
-  function seekRel(d) { const v = $('vid'); if (!seg) return; v.currentTime = clampT(v.currentTime + d); render(); }
+  // 連點 ±10 秒：前一次跳轉還沒完成時，從「要去的時間」往下加，不從還沒更新的 currentTime 算，每一下才都算到
+  let want = null;                                 // 正在跳往的時間；沒在跳轉時是 null
+  function seekTime(t) { const v = $('vid'); want = clampT(t); v.currentTime = want; render(); }
+  function seekRel(d) { if (!seg) return; seekTime((want === null ? $('vid').currentTime : want) + d); }
 
   function bind() {
     const v = $('vid');
@@ -288,7 +292,7 @@
     $('cPlay').onclick = () => {
       if (!seg) return;
       if (vol !== 100 && !wired) wireAudio();   // 上次調過音量：第一次按 ▶ 時套用
-      if (v.paused) { if (v.currentTime >= seg.end - 0.1) v.currentTime = seg.start; v.play(); } else v.pause();
+      if (v.paused) { if ((want === null ? v.currentTime : want) >= seg.end - 0.1) seekTime(seg.start); v.play(); } else v.pause();
     };
     $('cBack').onclick = () => seekRel(-10);
     $('cFwd').onclick = () => seekRel(10);
@@ -297,6 +301,9 @@
     $('cMask').onchange = placeMask;
     v.addEventListener('loadedmetadata', placeMask);
     v.addEventListener('seeking', () => { if (seg && (v.currentTime < seg.start - 0.05 || v.currentTime > seg.end + 0.05)) v.currentTime = clampT(v.currentTime); });
+    v.addEventListener('seeked', () => { if (!v.seeking) want = null; });
+    // 換片、載入失敗：跳轉不會再完成，舊的目標時間要丟掉，不能帶到下一支
+    for (const n of ['emptied', 'error']) v.addEventListener(n, () => { want = null; });
     v.addEventListener('ended', () => { if (seg) v.currentTime = seg.end; render(); });
     v.addEventListener('error', () => { if (url && seg) msg((onErrorCb && onErrorCb()) || '影片播放中斷，請再點一次。'); });
     window.addEventListener('resize', placeMask);
@@ -306,8 +313,8 @@
     const bar = $('bar');
     const toT = e => { const r = bar.getBoundingClientRect(); const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); return seg.start + p * (seg.end - seg.start); };
     let drag = false;
-    bar.addEventListener('pointerdown', e => { if (!seg) return; drag = true; bar.setPointerCapture(e.pointerId); v.currentTime = toT(e); render(); });
-    bar.addEventListener('pointermove', e => { if (drag && seg) { v.currentTime = toT(e); render(); } });
+    bar.addEventListener('pointerdown', e => { if (!seg) return; drag = true; bar.setPointerCapture(e.pointerId); seekTime(toT(e)); });
+    bar.addEventListener('pointermove', e => { if (drag && seg) seekTime(toT(e)); });
     bar.addEventListener('pointerup', () => { drag = false; });
     bar.addEventListener('pointercancel', () => { drag = false; });
   }

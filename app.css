@@ -2,6 +2,8 @@
 :root{color-scheme:light;--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--sub:#5b6676;--line:#e3e7ed;--acc:#2f5d9a;--acc2:#e8eef7;--ok:#2e7d4f;--ok2:#e6f3ea;--warn:#9a5b00;--warn2:#fbf1e1;--bad:#b3261e}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%}
+/* 連點不放大、兩指縮放保留：manipulation 只關掉 Safari 的「點兩下縮放」。每個元素都要寫，捲動區裡面的元素才一定算到 */
+*{touch-action:manipulation}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:"PingFang TC","Noto Sans TC","Heiti TC",sans-serif;font-weight:450;font-size:16px;display:flex;flex-direction:column;-webkit-user-select:none;user-select:none}
 header{display:flex;align-items:center;gap:16px;padding:16px 24px;padding-top:max(16px,env(safe-area-inset-top));background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .btn{font:inherit;font-size:18px;font-weight:700;border:0;border-radius:8px;padding:12px 20px;cursor:pointer;min-height:56px;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
